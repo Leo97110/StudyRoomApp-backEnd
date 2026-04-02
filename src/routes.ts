@@ -16,6 +16,22 @@ function roomById(id: string) {
   return getDb().rooms.find(r => r.id === id);
 }
 
+function getSeatForOwner(
+  roomId: string,
+  seatId: string,
+  deviceId: string,
+): { room: StudyRoom; seat: StudyRoom['seats'][number] } | null {
+  const room = roomById(roomId);
+  if (!room) {
+    return null;
+  }
+  const seat = room.seats.find(s => s.id === seatId);
+  if (!seat || seat.occupiedBy !== deviceId) {
+    return null;
+  }
+  return { room, seat };
+}
+
 /** 注册 REST 路由 */
 export function registerRoutes(app: Express) {
   ensureSeed();
@@ -131,6 +147,52 @@ export function registerRoutes(app: Express) {
     recomputeRoomCount(room);
     replaceRoom(room);
     res.json({ room });
+  });
+
+  /** 暂离（仅本人已占座位） */
+  app.post('/api/rooms/:id/away', (req: Request, res: Response) => {
+    const deviceId = String(req.body?.deviceId ?? '');
+    const seatId = String(req.body?.seatId ?? '');
+    if (!deviceId || !seatId) {
+      res.status(400).json({ error: 'deviceId_and_seatId_required' });
+      return;
+    }
+    const hit = getSeatForOwner(req.params.id, seatId, deviceId);
+    if (!hit) {
+      res.status(403).json({ error: 'not_your_seat' });
+      return;
+    }
+    if (hit.seat.status !== 'occupied') {
+      res.status(409).json({ error: 'seat_not_occupied', room: hit.room });
+      return;
+    }
+    hit.seat.status = 'away';
+    recomputeRoomCount(hit.room);
+    replaceRoom(hit.room);
+    res.json({ room: hit.room });
+  });
+
+  /** 回座（仅本人暂离座位） */
+  app.post('/api/rooms/:id/back', (req: Request, res: Response) => {
+    const deviceId = String(req.body?.deviceId ?? '');
+    const seatId = String(req.body?.seatId ?? '');
+    if (!deviceId || !seatId) {
+      res.status(400).json({ error: 'deviceId_and_seatId_required' });
+      return;
+    }
+    const hit = getSeatForOwner(req.params.id, seatId, deviceId);
+    if (!hit) {
+      res.status(403).json({ error: 'not_your_seat' });
+      return;
+    }
+    if (hit.seat.status !== 'away') {
+      res.status(409).json({ error: 'seat_not_away', room: hit.room });
+      return;
+    }
+    hit.seat.status = 'occupied';
+    recomputeRoomCount(hit.room);
+    replaceRoom(hit.room);
+    res.json({ room: hit.room });
   });
 
   /** 同步番茄完成（服务端累计） */
